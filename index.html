@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>피자 셰프 게임 - 마스터 에디션</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @keyframes bounce-slow {
+            0%, 100% { transform: translateY(0) rotate(var(--tw-rotate, 0deg)); }
+            50% { transform: translateY(-6px) rotate(var(--tw-rotate, 0deg)); }
+        }
+        .animate-bounce-slow { animation: bounce-slow 2s infinite ease-in-out; }
+        .gradient-bg { background: linear-gradient(135deg, #fff9f0 0%, #ffedd5 100%); }
+    </style>
+</head>
+<body class="gradient-bg font-sans min-h-screen">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        const TOPPINGS = ['cheese', 'tomato', 'olive', 'pepperoni', 'mushroom'];
+        const TOPPING_NAMES = { cheese: '치즈', tomato: '토마토', olive: '올리브', pepperoni: '페퍼로니', mushroom: '버섯' };
+        const TOPPING_ICONS = { cheese: '🧀', tomato: '🍅', olive: '🫒', pepperoni: '🔴', mushroom: '🍄' };
+
+        const GUESTS = [
+            { name: "학생 요한이", emoji: "🧑‍🎓", desc: "진짜로 내가 원하는 대로 요리해달라고 요구하는 단골 학생이에요! 지정된 개수 안에서 자유롭게 꾸며보세요!" },
+            { name: "꼬마 곰돌이 피터", emoji: "🐻", desc: "달콤하고 부드러운 피자를 좋아하는 아기 곰손님이에요." },
+            { name: "다람쥐 해리", emoji: "🐿️", desc: "버섯과 도토리를 좋아하는 숲속의 미식가 다람쥐예요." },
+            { name: "우주비행사 토끼", emoji: "🐰", desc: "달나라에서 지구 피자가 그리워 찾아온 단골 토끼 손님이에요." },
+            { name: "꼬마 마법사 루루", emoji: "🧙", desc: "맛있는 피자를 먹으면 마법 힘이 솟아난대요!" },
+            { name: "말랑 고양이 나비", emoji: "🐱", desc: "치즈가 듬뿍 올라간 피자를 아주 애타게 기다리고 있어요." }
+        ];
+
+        function NumberCanvas({ apiKey, onRecognized, disabled }) {
+            const canvasRef = useRef(null);
+            const [isDrawing, setIsDrawing] = useState(false);
+            const [loading, setLoading] = useState(false);
+
+            useEffect(() => {
+                if (!canvasRef.current) return;
+                const ctx = canvasRef.current.getContext('2d');
+                ctx.fillStyle = "white"; ctx.fillRect(0, 0, 240, 240);
+                ctx.lineWidth = 14; ctx.lineCap = "round"; ctx.strokeStyle = "#1e293b";
+            }, [disabled]);
+
+            const getPos = (e) => {
+                const rect = canvasRef.current.getBoundingClientRect();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                return { x: clientX - rect.left, y: clientY - rect.top };
+            };
+
+            const startDrawing = (e) => {
+                if (disabled) return;
+                if (e.cancelable) e.preventDefault();
+                setIsDrawing(true);
+                const ctx = canvasRef.current.getContext('2d');
+                ctx.beginPath();
+                ctx.moveTo(getPos(e).x, getPos(e).y);
+            };
+
+            const draw = (e) => {
+                if (!isDrawing || disabled) return;
+                if (e.cancelable) e.preventDefault();
+                const ctx = canvasRef.current.getContext('2d');
+                ctx.lineTo(getPos(e).x, getPos(e).y);
+                ctx.stroke();
+            };
+
+            return (
+                <div className={`flex flex-col items-center bg-indigo-50 p-3 rounded-2xl border-2 border-indigo-100 ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
+                    <canvas ref={canvasRef} width={240} height={240}
+                        onMouseDown={startDrawing}
+                        onMouseMove={draw} 
+                        onMouseUp={() => setIsDrawing(false)}
+                        onTouchStart={startDrawing}
+                        onTouchMove={draw} 
+                        onTouchEnd={() => setIsDrawing(false)}
+                        className="bg-white rounded-xl border-2 border-indigo-200 cursor-crosshair touch-none shadow-inner"
+                    />
+                    <div className="flex gap-2 mt-2 w-full">
+                        <button disabled={disabled} onClick={() => { const ctx = canvasRef.current.getContext('2d'); ctx.fillStyle = "white"; ctx.fillRect(0, 0, 240, 240); ctx.beginPath(); onRecognized(''); }} className="flex-1 bg-white py-1.5 rounded-lg text-xs font-bold text-gray-500 border border-gray-200">지우기</button>
+                        <button onClick={async () => {
+                            if (!apiKey || apiKey.trim() === "") { alert("화면 상단에서 Gemini API Key를 먼저 입력하고 등록해 주세요!"); return; }
+                            setLoading(true);
+                            try {
+                                const base64 = canvasRef.current.toDataURL('image/png').split(',')[1];
+                                const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${apiKey}`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ contents: [{ parts: [{ text: "What number is in this image? Reply with only the single number digits." }, { inlineData: { mimeType: "image/png", data: base64 } }] }] })
+                                });
+                                const data = await resp.json();
+                                const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim().replace(/[^0-9]/g, '') || "";
+                                onRecognized(textResult);
+                            } catch (e) { 
+                                console.error(e);
+                                onRecognized(""); 
+                            }
+                            setLoading(false);
+                        }} disabled={loading || disabled} className="flex-1 bg-indigo-500 py-1.5 rounded-lg text-xs font-bold text-white shadow">
+                            {loading ? "생각중..." : "인식하기"}
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        function App() {
+            const [view, setView] = useState('home'); 
+            const [difficulty, setDifficulty] = useState('easy');
+            const [coins, setCoins] = useState(() => parseInt(localStorage.getItem('pizza_coins') || '0'));
+            const [apiKey, setApiKey] = useState(() => localStorage.getItem('pizza_gemini_key') || '');
+            const [apiKeyInput, setApiKeyInput] = useState(apiKey);
+            
+            const [currentOrder, setCurrentOrder] = useState(null);
+            const [currentGuest, setCurrentGuest] = useState(null);
+            const [userToppings, setUserToppings] = useState({ cheese: 0, tomato: 0, olive: 0, pepperoni: 0, mushroom: 0 });
+            const [toppingPositions, setToppingPositions] = useState([]);
+            const [placedOrderList, setPlacedOrderList] = useState([]); 
+            const [answerChoices, setAnswerChoices] = useState([]); 
+            const [aiResult, setAiResult] = useState('');
+            const [feedback, setFeedback] = useState(null);
+            const [inputMethod, setInputMethod] = useState('click');
+
+            useEffect(() => { localStorage.setItem('pizza_coins', coins.toString()); }, [coins]);
+
+            useEffect(() => {
+                if (aiResult !== '') {
+                    checkAnswer(aiResult);
+                }
+            }, [aiResult]);
+
+            const saveApiKey = () => {
+                localStorage.setItem('pizza_gemini_key', apiKeyInput);
+                setApiKey(apiKeyInput);
+                alert("Gemini API 키가 성공적으로 등록되었습니다!");
+            };
+
+            const getRiskFreeCount = (num) => ["영", "한 개", "두 개", "세 개", "네 개", "다섯 개", "여섯 개", "일곱 개", "여덟 개", "아홉 개", "열 개"][num] || `${num} 개`;
+
+            const speak = (text) => {
+                if (!window.speechSynthesis) return;
+                window.speechSynthesis.cancel();
+                const uttr = new SpeechSynthesisUtterance(text);
+                uttr.lang = 'ko-KR'; uttr.rate = 0.95;
+                window.speechSynthesis.speak(uttr);
+            };
+
+            const generateNonOverlappingPos = (existingPositions) => {
+                let attempts = 0; const minDistance = 15;
+                while (attempts < 200) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = Math.random() * 32 + 4;
+                    const left = 50 + Math.cos(angle) * radius;
+                    const top = 50 + Math.sin(angle) * radius;
+                    let isOverlap = false;
+                    for (let pos of existingPositions) {
+                        if (Math.sqrt(Math.pow(pos.left - left, 2) + Math.pow(pos.top - top, 2)) < minDistance) { isOverlap = true; break; }
+                    }
+                    if (!isOverlap) return { top, left, rotate: Math.random() * 360 };
+                    attempts++;
+                }
+                return { top: 20 + Math.random() * 60, left: 20 + Math.random() * 60, rotate: Math.random() * 360 };
+            };
+
+            const makeFourChoices = (correctNum) => {
+                const choicesSet = new Set([correctNum]);
+                while (choicesSet.size < 4) {
+                    const offset = Math.floor(Math.random() * 5) - 2; 
+                    const randomAlt = correctNum + offset;
+                    if (randomAlt >= 1 && randomAlt <= 15) {
+                        choicesSet.add(randomAlt);
+                    }
+                }
+                return Array.from(choicesSet).sort((a, b) => a - b);
+            };
+
+            const getYohanMaxCount = (diff) => {
+                if (diff === 'easy') return 5;
+                if (diff === 'medium') return 7;
+                return 9;
+            };
+
+            const generateOrder = useCallback((diff) => {
+                setAiResult(''); setFeedback(null);
+                setUserToppings({ cheese: 0, tomato: 0, olive: 0, pepperoni: 0, mushroom: 0 });
+                setToppingPositions([]);
+                setPlacedOrderList([]);
+                
+                const randomGuest = GUESTS[Math.floor(Math.random() * GUESTS.length)];
+                setCurrentGuest(randomGuest);
+
+                const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+                let orderItems = []; let txt = ""; let totalTargetCount = 0; let activeToppings = [...TOPPINGS];
+
+                if (randomGuest.name === "학생 요한이") {
+                    const yohanLimit = getYohanMaxCount(diff);
+                    txt = `셰프님! 오늘은 제 맘대로 날이니까 ${yohanLimit}개 이하로 제가 좋아하는 토핑들을 자유롭고 멋지게 가득 디자인해 주세요!`;
+                } else {
+                    if (diff === 'easy') {
+                        const targetTotal = rand(3, 5); 
+                        const available = [...TOPPINGS];
+                        const firstCount = rand(1, targetTotal - 1);
+                        const secondCount = targetTotal - firstCount;
+
+                        const t1 = available.splice(rand(0, available.length - 1), 1)[0];
+                        const t2 = available.splice(rand(0, available.length - 1), 1)[0];
+
+                        orderItems.push({ type: t1, count: firstCount });
+                        orderItems.push({ type: t2, count: secondCount });
+                        activeToppings = [t1, t2];
+                        totalTargetCount = targetTotal;
+                    } else if (diff === 'medium') {
+                        const targetTotal = rand(5, 7); const available = [...TOPPINGS]; const numTypes = rand(2, 3); let allocated = 0;
+                        for(let i=0; i<numTypes; i++) {
+                            const t = available.splice(rand(0, available.length - 1), 1)[0];
+                            const count = (i === numTypes - 1) ? (targetTotal - allocated) : rand(1, targetTotal - allocated - (numTypes - 1 - i));
+                            orderItems.push({ type: t, count }); allocated += count;
+                        }
+                        totalTargetCount = targetTotal;
+                    } else {
+                        const targetTotal = rand(7, 9); const available = [...TOPPINGS]; const numTypes = rand(3, 4); let allocated = 0;
+                        for(let i=0; i<numTypes; i++) {
+                            const t = available.splice(rand(0, available.length - 1), 1)[0];
+                            const count = (i === numTypes - 1) ? (targetTotal - allocated) : rand(1, targetTotal - allocated - (numTypes - 1 - i));
+                            orderItems.push({ type: t, count }); allocated += count;
+                        }
+                        totalTargetCount = targetTotal;
+                    }
+
+                    if (diff === 'easy') {
+                        txt = orderItems.map(item => `${TOPPING_NAMES[item.type]} ${getRiskFreeCount(item.count)}`).join(', ') + " 부탁해요!";
+                    } else if (diff === 'medium') {
+                        txt = orderItems.map(item => `${TOPPING_NAMES[item.type]} ${getRiskFreeCount(item.count)}`).join('이랑 ') + " 예쁘게 올려주세요.";
+                    } else {
+                        txt = orderItems.map((item, idx) => {
+                            if (idx === 0) return `먼저 ${TOPPING_NAMES[item.type]}를 ${getRiskFreeCount(item.count)}`;
+                            if (idx === orderItems.length - 1) return `끝으로 ${TOPPING_NAMES[item.type]}를 ${getRiskFreeCount(item.count)}`;
+                            return `${TOPPING_NAMES[item.type]} ${getRiskFreeCount(item.count)}`;
+                        }).join(', ') + " 순서대로 맛있게 완성해주세요!";
+                    }
+                }
+
+                const maxMap = {};
+                TOPPINGS.forEach(t => {
+                    const found = orderItems.find(item => item.type === t);
+                    maxMap[t] = found ? found.count : 99; 
+                });
+
+                setCurrentOrder({
+                    items: orderItems, text: txt,
+                    correctAnswer: totalTargetCount.toString(),
+                    activeToppings: activeToppings,
+                    maxToppingMap: maxMap
+                });
+
+                if (randomGuest.name !== "학생 요한이") {
+                    setAnswerChoices(makeFourChoices(totalTargetCount));
+                } else {
+                    setAnswerChoices([]);
+                }
+
+                speak(`${randomGuest.name} 손님의 주문입니다. ${txt}`);
+            }, []);
+
+            const startGame = (diff) => { setDifficulty(diff); setView('game'); generateOrder(diff); };
+
+            const addTopping = (type) => {
+                if (!currentOrder) return;
+                if (feedback?.isCorrect) return;
+                
+                if (currentGuest?.name === "학생 요한이") {
+                    const currentTotal = Object.values(userToppings).reduce((a, b) => a + b, 0);
+                    if (currentTotal >= getYohanMaxCount(difficulty)) {
+                        speak(`요한이는 현재 난이도에서 ${getYohanMaxCount(difficulty)}개까지만 올려달라고 했어요!`);
+                        return;
+                    }
+                } else {
+                    const maxAllowed = currentOrder.maxToppingMap[type];
+                    if (difficulty === 'easy' || difficulty === 'hard') {
+                        if (userToppings[type] >= maxAllowed) {
+                            if (difficulty === 'easy') { speak(`주문서 개수만큼 다 올렸어요!`); }
+                            return; 
+                        }
+                    }
+                }
+
+                const pos = generateNonOverlappingPos(toppingPositions);
+                setUserToppings(v => ({ ...v, [type]: v[type] + 1 }));
+                setToppingPositions(p => [...p, { type, ...pos }]);
+                
+                setPlacedOrderList(prev => {
+                    if (prev.length === 0 || prev[prev.length - 1] !== type) {
+                        return [...prev, type];
+                    }
+                    return prev;
+                });
+            };
+
+            const checkAnswer = (input) => {
+                if (!currentOrder || currentGuest?.name === "학생 요한이") return;
+                
+                const cleanInput = input.toString().trim();
+                let isCorrect = (cleanInput === currentOrder.correctAnswer.trim());
+                
+                if (difficulty === 'hard' && isCorrect) {
+                    const correctSequence = currentOrder.items.map(item => item.type);
+                    let userIdx = 0;
+                    let matchCount = 0;
+                    correctSequence.forEach(reqType => {
+                        while (userIdx < placedOrderList.length) {
+                            if (placedOrderList[userIdx] === reqType) {
+                                matchCount++;
+                                userIdx++;
+                                break;
+                            }
+                            userIdx++;
+                        }
+                    });
+                    if (matchCount !== correctSequence.length) {
+                        isCorrect = false;
+                        setFeedback({ isCorrect: false, typeError: true });
+                        speak("토핑 개수는 맞는 것 같은데, 주문서 순서대로 올리지 않았나 봐요!");
+                        return;
+                    }
+                }
+
+                setFeedback({ isCorrect, typeError: false });
+
+                if (isCorrect) {
+                    let reward = difficulty === 'easy' ? 1 : difficulty === 'medium' ? 3 : 5;
+                    setCoins(prev => prev + reward);
+                    speak(`정답! 대단해요! ${reward}코인을 획득했습니다!`);
+                } else {
+                    speak("토핑 개수가 맞는지 우리 같이 다시 한번 세어볼까요?");
+                }
+            };
+
+            const finishYohanOrder = () => {
+                const currentTotal = Object.values(userToppings).reduce((a, b) => a + b, 0);
+                if (currentTotal === 0) {
+                    speak("토핑을 하나 이상 멋지게 올린 후에 피자를 완성해 주세요!");
+                    return;
+                }
+                setCoins(prev => prev + 2);
+                speak("우와! 정말 멋진 프리스타일 피자에요! 요한이가 아주 기뻐하며 2코인을 주었습니다!");
+                generateOrder(difficulty);
+            };
+
+            const isToppingPlaced = toppingPositions.length > 0;
+
+            if (view === 'home') {
+                return (
+                    <div className="flex flex-col items-center justify-center min-h-screen p-6 space-y-10">
+                        <div className="w-full max-w-xl bg-white p-3 rounded-xl shadow-sm border border-orange-200 flex gap-2 items-center text-xs">
+                            <span className="font-bold text-gray-600 shrink-0">🔑 Gemini 키 설정:</span>
+                            <input type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} placeholder="AIzaSy..." className="flex-1 border p-1 rounded bg-gray-50 text-gray-700 outline-none" />
+                            <button onClick={saveApiKey} className="bg-orange-500 text-white font-bold px-3 py-1 rounded hover:bg-orange-600 transition">등록</button>
+                        </div>
+
+                        <div className="text-center space-y-3">
+                            <div className="inline-block p-6 bg-white rounded-full shadow-2xl text-8xl animate-bounce-slow">🧑‍🍳</div>
+                            <h1 className="text-4xl md:text-6xl font-black text-orange-600 drop-shadow-md tracking-tight">피자 셰프 게임</h1>
+                            <p className="text-sm md:text-lg font-bold text-orange-400">주문서에 맞춰 토핑을 올리는 재미있는 수학 요리실!</p>
+                        </div>
+                        <div className="bg-white px-10 py-4 rounded-[32px] shadow-lg border-4 border-amber-200">
+                            <span className="text-xl md:text-2xl font-black text-amber-700">셰프 코인 저금통: {coins.toLocaleString()} 🪙</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-4xl">
+                            <button onClick={() => startGame('easy')} className="bg-white p-6 rounded-[32px] shadow-md border-b-8 border-green-500 hover:scale-102 transition-transform">
+                                <div className="text-4xl mb-1">🌱</div><h2 className="text-xl font-black text-green-600">쉬움 단계</h2>
+                                <p className="text-gray-400 text-xs font-bold my-2">총 토핑 3개 ~ 5개 제한<br/>★ 주문서에 낱개 그림 가이드 제공 ★</p>
+                                <div className="bg-green-50 text-green-700 font-extrabold py-1 rounded-xl text-xs">보상: +1 코인</div>
+                            </button>
+                            <button onClick={() => startGame('medium')} className="bg-white p-6 rounded-[32px] shadow-md border-b-8 border-indigo-500 hover:scale-102 transition-transform">
+                                <div className="text-4xl mb-1">🏅</div><h2 className="text-xl font-black text-indigo-600">보통 단계</h2>
+                                <p className="text-gray-400 text-xs font-bold my-2">총 토핑 5개 ~ 7개 제한<br/>글씨 영수증 지시서</p>
+                                <div className="bg-indigo-50 text-indigo-700 font-extrabold py-1 rounded-xl text-xs">보상: +3 코인</div>
+                            </button>
+                            <button onClick={() => startGame('hard')} className="bg-white p-6 rounded-[32px] shadow-md border-b-8 border-rose-500 hover:scale-102 transition-transform">
+                                <div className="text-4xl mb-1">🔥</div><h2 className="text-xl font-black text-rose-600">어려움 단계</h2>
+                                <p className="text-gray-400 text-xs font-bold my-2">총 토핑 7개 ~ 9개 제한<br/>순서대로 안 쌓으면 오답!</p>
+                                <div className="bg-rose-50 text-rose-700 font-extrabold py-1 rounded-xl text-xs">보상: +5 코인</div>
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
+                    <header className="bg-white p-4 rounded-2xl shadow-sm border-b-4 border-orange-200 flex items-center justify-between">
+                        <button onClick={() => setView('home')} className="text-xs font-black text-orange-600 bg-orange-50 px-3 py-2 rounded-xl">
+                            <i className="fa-solid fa-house"></i> 주방 나가기 (홈)
+                        </button>
+                        <div className="text-base md:text-xl font-black text-orange-700">🍕 피자 셰프 게임 ({difficulty === 'easy' ? '쉬움' : difficulty === 'medium' ? '보통' : '어려움'})</div>
+                        <div className="bg-amber-50 px-3 py-2 rounded-xl flex items-center gap-1.5 font-black text-amber-700 border border-amber-200 shadow-inner text-xs md:text-sm">
+                            <i className="fa-solid fa-coins text-amber-500"></i> {coins} 코인
+                        </div>
+                    </header>
+
+                    <main className="flex flex-col lg:grid lg:grid-cols-12 gap-6">
+                        <div className="lg:col-span-12 order-1 bg-gradient-to-r from-amber-100 to-orange-100 p-5 rounded-[24px] border-2 border-orange-200 relative shadow-inner">
+                            {currentGuest && (
+                                <div className="flex items-start gap-4">
+                                    <div className="text-4xl md:text-5xl bg-white p-2.5 rounded-2xl shadow-sm">{currentGuest.emoji}</div>
+                                    <div className="flex-1 space-y-1">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[11px] md:text-xs font-extrabold text-orange-800 bg-white/80 px-2 py-0.5 rounded-md">🛎️ 손님 주문서</span>
+                                            <button onClick={() => speak(currentOrder?.text)} className="w-8 h-8 bg-white rounded-full flex items-center justify-center text-orange-500 shadow">
+                                                <i className="fa-solid fa-volume-high text-xs"></i>
+                                            </button>
+                                        </div>
+                                        <h4 className="text-sm md:text-base font-black text-gray-800">{currentGuest.name}</h4>
+                                        <p className="text-[11px] text-gray-500 font-bold leading-tight">{currentGuest.desc}</p>
+                                        <div className="bg-white/90 p-3 rounded-xl border border-orange-200/50 mt-1 space-y-3">
+                                            <p className="text-sm md:text-lg font-black text-orange-950 leading-relaxed">"{currentOrder?.text}"</p>
+                                            
+                                            {/* 쉬움 단계일 때 주문서 내부에 낱개 그림 전개 가이드 */}
+                                            {difficulty === 'easy' && currentGuest.name !== "학생 요한이" && currentOrder?.items && (
+                                                <div className="flex flex-wrap gap-2 pt-2 border-t border-dashed border-orange-200 items-center">
+                                                    <span className="text-xs font-extrabold text-orange-400 bg-orange-50 px-2 py-1 rounded-md border border-orange-100">재료 확인:</span>
+                                                    <div className="flex flex-wrap gap-1 bg-amber-50/50 p-1.5 rounded-xl border border-amber-100/70">
+                                                        {currentOrder.items.flatMap((item, idx) => 
+                                                            Array.from({ length: item.count }).map((_, subIdx) => (
+                                                                <span key={`${idx}-${subIdx}`} className="text-2xl md:text-3xl filter drop-shadow animate-bounce-slow" style={{ animationDelay: `${(idx * 0.2) + (subIdx * 0.1)}s` }}>
+                                                                    {TOPPING_ICONS[item.type]}
+                                                                </span>
+                                                            ))
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="lg:col-span-5 order-2 bg-white p-5 rounded-[32px] shadow-md flex flex-col items-center border border-orange-100">
+                            <div className="relative w-full aspect-square max-w-[240px] md:max-w-[280px] bg-amber-100 rounded-full border-[10px] border-amber-700 shadow-xl flex items-center justify-center p-2">
+                                <div className="w-full h-full rounded-full bg-orange-400 border-4 border-dashed border-orange-500/30 relative">
+                                    {toppingPositions.map((t, i) => (
+                                        <div key={i} className="absolute text-3xl md:text-4xl animate-bounce-slow select-none" 
+                                            style={{ top: `${t.top}%`, left: `${t.left}%`, transform: `translate(-50%, -50%) rotate(${t.rotate}deg)` }}>
+                                            {TOPPING_ICONS[t.type]}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="w-full mt-4 space-y-2">
+                                <div className="grid grid-cols-5 gap-1.5">
+                                    {TOPPINGS.map(t => {
+                                        const isReq = currentGuest?.name === "학생 요한이" ? true : currentOrder?.activeToppings.includes(t);
+                                        const max = currentOrder?.maxToppingMap[t];
+                                        const isFilled = userToppings[t] >= max;
+
+                                        return (
+                                            <button key={t} onClick={() => isReq && addTopping(t)} disabled={!isReq || feedback?.isCorrect}
+                                                className={`p-2 rounded-xl border-2 transition flex flex-col items-center ${
+                                                    isReq ? 'bg-orange-50 hover:bg-orange-100 border-orange-200 active:scale-95' : 'bg-gray-100 border-gray-200 opacity-10 cursor-not-allowed'
+                                                } ${feedback?.isCorrect ? 'opacity-60 cursor-not-allowed' : ''}`}>
+                                                <span className="text-lg md:text-xl">{TOPPING_ICONS[t]}</span>
+                                                <span className="text-[9px] font-black text-gray-500">{TOPPING_NAMES[t]}</span>
+                                                {currentGuest?.name === "학생 요한이" ? (
+                                                    <span className="mt-1 text-[9px] px-1.5 rounded font-black border bg-blue-500 text-white">{userToppings[t]}개</span>
+                                                ) : (
+                                                    difficulty !== 'hard' && (
+                                                        <span className={`mt-1 text-[9px] px-1.5 rounded font-black border ${isFilled && difficulty === 'easy' ? 'bg-green-500 text-white' : 'bg-white text-orange-600'}`}>
+                                                            {isFilled && difficulty === 'easy' ? "완료" : `${userToppings[t]}개`}
+                                                        </span>
+                                                    )
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                            <button onClick={() => { setUserToppings({ cheese: 0, tomato: 0, olive: 0, pepperoni: 0, mushroom: 0 }); setToppingPositions([]); setPlacedOrderList([]); if(feedback) setFeedback(null); }} className="mt-3 text-gray-400 text-xs font-bold hover:text-red-500"><i className="fa-solid fa-trash-can"></i> 토핑 전부 비우기</button>
+                        </div>
+
+                        <div className="lg:col-span-7 order-3 space-y-4 flex flex-col justify-between">
+                            <div className="bg-white p-5 rounded-[24px] shadow-md border border-orange-100 flex-1 flex flex-col justify-between space-y-4">
+                                {currentGuest?.name === "학생 요한이" ? (
+                                    <div className="flex-1 flex flex-col justify-center items-center text-center p-6 bg-amber-50 rounded-2xl border-2 border-dashed border-amber-300 space-y-4 my-auto">
+                                        <div className="text-5xl">🎨🧑‍🍳</div>
+                                        <h3 className="text-amber-800 font-black text-lg">요한이의 셰프 마음대로 피자 타임!</h3>
+                                        <p className="text-xs text-amber-600 font-bold max-w-md">
+                                            왼쪽의 토핑 단추들을 눌러 피자를 꾸며보세요!<br/>
+                                            현재 난이도 제한: <strong className="text-orange-600 text-sm">{getYohanMaxCount(difficulty)}개 이하</strong>로만 올려주세요!
+                                        </p>
+                                        <div className="text-xs font-black bg-white px-4 py-1.5 rounded-full border shadow-inner text-gray-700">
+                                            현재 올린 토핑: <span className="text-orange-600">{Object.values(userToppings).reduce((a,b)=>a+b,0)}</span> / {getYohanMaxCount(difficulty)} 개
+                                        </div>
+                                        <button onClick={finishYohanOrder} className="bg-gradient-to-r from-amber-500 to-orange-500 text-white font-black text-base px-8 py-4 rounded-2xl shadow-md border-b-4 border-orange-700 transition active:scale-95 flex items-center gap-2 mt-2">
+                                            <span>🍕 피자 맛있게 완성하기!</span> <i className="fa-solid fa-circle-check"></i>
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                            <div>
+                                                <h3 className="text-indigo-600 font-black text-sm md:text-base">❓ 모든 토핑 갯수는 몇 개일까요?</h3>
+                                                {!isToppingPlaced && <p className="text-rose-500 font-bold text-xs animate-pulse mt-0.5">⚠️ 찍기 방지: 왼쪽 피자에 토핑을 먼저 올려야 퀴즈를 풀 수 있어요!</p>}
+                                            </div>
+                                            <div className="flex bg-gray-100 p-1 rounded-xl border text-[10px] font-bold self-start sm:self-center">
+                                                <button disabled={!isToppingPlaced || feedback?.isCorrect} onClick={() => setInputMethod('click')} className={`px-3 py-1 rounded-lg transition ${inputMethod === 'click' ? 'bg-indigo-500 text-white' : 'text-gray-500'}`}>🔢 누르기</button>
+                                                <button disabled={!isToppingPlaced || feedback?.isCorrect} onClick={() => setInputMethod('write')} className={`px-3 py-1 rounded-lg transition ${inputMethod === 'write' ? 'bg-indigo-500 text-white' : 'text-gray-500'}`}>✍️ 손글씨</button>
+                                            </div>
+                                        </div>
+                                        
+                                        <div className={`flex justify-center items-center py-2 min-h-[220px] ${!isToppingPlaced ? 'opacity-30 pointer-events-none' : ''}`}>
+                                            {feedback?.isCorrect ? (
+                                                <div className="text-center p-6 bg-green-50 rounded-2xl border-2 border-green-300 w-full max-w-sm space-y-3">
+                                                    <div className="text-4xl">🎉 딩동댕! 정답!</div>
+                                                    <p className="text-xs text-green-700 font-bold">정말 훌륭한 셰프님이세요! 손님이 너무 기뻐해요.</p>
+                                                    <button onClick={() => generateOrder(difficulty)} className="w-full bg-green-500 text-white font-black py-2.5 rounded-xl border-b-4 border-green-700 active:scale-95 transition">
+                                                        다음 손님 주문 받기 🛎️
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                inputMethod === 'click' ? (
+                                                    <div className="grid grid-cols-2 gap-4 w-full max-w-xs">
+                                                        {answerChoices.map((num) => (
+                                                            <button key={num} disabled={!isToppingPlaced} onClick={() => checkAnswer(num.toString())} 
+                                                                className="h-14 bg-indigo-50 hover:bg-indigo-500 hover:text-white border-2 border-indigo-100 text-indigo-700 text-xl font-black rounded-2xl transition active:scale-95 shadow-sm">
+                                                                {num} 개
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <NumberCanvas apiKey={apiKey} onRecognized={setAiResult} disabled={!isToppingPlaced} />
+                                                )
+                                            )}
+                                        </div>
+
+                                        {feedback && !feedback.isCorrect && (
+                                            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-center">
+                                                <p className="text-xs text-red-600 font-black">
+                                                    {feedback.typeError ? "⚠️ 토핑 개수는 맞는데 순서가 다른 것 같아요! 지우고 차례대로 올려볼까요?" : "😢 다시 한 번 세어볼까요? 피자 위 토핑 개수와 정답이 달라요!"}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
